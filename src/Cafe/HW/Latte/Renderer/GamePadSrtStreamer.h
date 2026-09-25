@@ -77,4 +77,7 @@ private:
 	std::atomic_uint64_t m_readbackFrames{0};
 	std::atomic_uint64_t m_readbackTotalNs{0};
 	std::atomic_uint64_t m_readbackMaxNs{0};
+	std::atomic_uint64_t m_submittedFrames{0};
+	std::atomic_uint64_t m_submitAgeTotalNs{0};
+	std::atomic_uint64_t m_submitAgeMaxNs{0};
 };

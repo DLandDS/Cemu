@@ -3113,6 +3113,18 @@ void VulkanRenderer::NotifyLatteCommandProcessorIdle()
 {
 	if (m_submitOnIdle)
 		SubmitCommandBuffer();
+	bool submittedReadback = false;
+	for (const auto& slot : m_gamePadStreamSlots)
+		submittedReadback |= slot.pending && slot.commandBufferId < m_numSubmittedCmdBuffers;
+	if (!submittedReadback)
+		return;
+	const auto nowNs = static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+		std::chrono::steady_clock::now().time_since_epoch()).count());
+	if (nowNs < m_nextGamePadStreamPollNs)
+		return;
+	m_nextGamePadStreamPollNs = nowNs + 1'000'000; // At most one fence check per millisecond.
+	ProcessFinishedCommandBuffers();
+	UpdateGamePadStreamReadbacks();
 }
 
 void VulkanBenchmarkPrintResults();
@@ -3240,6 +3252,7 @@ bool VulkanRenderer::CreateGamePadStreamResources()
 			return false;
 	}
 
+	bool cachedReadbackMemory = true;
 	for (auto& slot : m_gamePadStreamSlots)
 	{
 		VkImageCreateInfo imageInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -3285,9 +3298,28 @@ bool VulkanRenderer::CreateGamePadStreamResources()
 		if (vkCreateFramebuffer(m_logicalDevice, &fbInfo, nullptr, &slot.framebuffer) != VK_SUCCESS)
 			break;
 		constexpr auto frameBytes = VkDeviceSize(Streamer::kWidth) * Streamer::kHeight * 4;
-		if (!memoryManager->CreateBuffer(frameBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, slot.buffer, slot.bufferMemory))
+		VkBufferCreateInfo bufferInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+		bufferInfo.size = frameBytes;
+		bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+		bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+		if (vkCreateBuffer(m_logicalDevice, &bufferInfo, nullptr, &slot.buffer) != VK_SUCCESS)
 			break;
+		VkMemoryRequirements bufferRequirements{};
+		vkGetBufferMemoryRequirements(m_logicalDevice, slot.buffer, &bufferRequirements);
+		constexpr auto requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+		uint32 bufferMemoryType = 0;
+		const bool cached = memoryManager->FindMemoryType(bufferRequirements.memoryTypeBits,
+			requiredFlags | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, bufferMemoryType);
+		if (!cached && !memoryManager->FindMemoryType(bufferRequirements.memoryTypeBits,
+			requiredFlags, bufferMemoryType))
+			break;
+		VkMemoryAllocateInfo bufferAlloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+		bufferAlloc.allocationSize = bufferRequirements.size;
+		bufferAlloc.memoryTypeIndex = bufferMemoryType;
+		if (vkAllocateMemory(m_logicalDevice, &bufferAlloc, nullptr, &slot.bufferMemory) != VK_SUCCESS ||
+			vkBindBufferMemory(m_logicalDevice, slot.buffer, slot.bufferMemory, 0) != VK_SUCCESS)
+			break;
+		cachedReadbackMemory &= cached;
 		void* mapped = nullptr;
 		if (vkMapMemory(m_logicalDevice, slot.bufferMemory, 0, frameBytes, 0, &mapped) != VK_SUCCESS)
 			break;
@@ -3301,6 +3333,8 @@ bool VulkanRenderer::CreateGamePadStreamResources()
 			return false;
 		}
 	}
+	cemuLog_log(LogType::Force, "GamePad SRT readback memory: {}",
+		cachedReadbackMemory ? "cached/coherent" : "coherent fallback");
 	return true;
 }
 

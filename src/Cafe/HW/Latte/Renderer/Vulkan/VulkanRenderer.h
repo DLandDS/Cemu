@@ -445,6 +445,7 @@ private:
 	};
 	VkRenderPass m_gamePadStreamRenderPass = VK_NULL_HANDLE;
 	std::array<GamePadStreamSlot, 3> m_gamePadStreamSlots{};
+	uint64 m_nextGamePadStreamPollNs = 0;
 	bool CreateGamePadStreamResources();
 	void DestroyGamePadStreamResources();
 	void UpdateGamePadStreamReadbacks();
