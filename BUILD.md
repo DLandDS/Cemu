@@ -277,26 +277,33 @@ Example usage: `cmake -S . -B build -DCMAKE_BUILD_TYPE=release -DENABLE_SDL=ON -
 
 Configure with `-DENABLE_GSTREAMER_SRT=ON`. This activates the optional
 `srt-stream` vcpkg manifest feature. The feature needs GStreamer core, app,
-video, and the `appsrc`, `videoconvert`, `openh264enc`, `h264parse`, `mpegtsmux`,
-and `srtsink` elements. For static triplets, the repository's GStreamer
+video, libav, and the `appsrc`, `videoconvert`, `audioconvert`, `qsvh264enc`,
+`openh264enc`, `h264parse`, `avenc_aac`, `aacparse`, `mpegtsmux`, and `srtsink`
+elements. Quick Sync is available on
+supported Intel GPUs; the automatic encoder falls back to OpenH264. For static triplets, the repository's GStreamer
 overlay builds `gstreamer-full-1.0` so these plugins register inside Cemu.
 For dynamic triplets, CMake links core, app, and video and copies vcpkg's
 plugins next to the executable. A system GStreamer SDK is not used.
 
 To verify the installed elements and encoder independently of Vulkan, also
 configure with `-DBUILD_GSTREAMER_SRT_SMOKE_TEST=ON`, build the
-`GamePadSrtSmoke` target, and run it without arguments. It pushes 60 synthetic
-frames through H.264 and MPEG-TS to a local fakesink. Pass an SRT URI as its
-first argument to exercise `srtsink` with a receiver.
+`GamePadSrtSmoke` target, and run it once with `--encoder=qsv` and once with
+`--encoder=openh264`. Each run pushes two seconds of synthetic video and stereo
+audio through H.264, AAC-LC, and MPEG-TS to a local fakesink. It requires at
+least 50 encoded video frames and 80 ADTS audio frames. Pass an
+SRT URI after the encoder option to exercise `srtsink` with a receiver.
 
-In Cemu, set the receiver URI under **Options > SRT stream settings...** and
-select **Options > Stream GamePad to SRT**. The default URI is
-`srt://127.0.0.1:9000?mode=caller`. The receiver must listen on the chosen
-port. Video is 854×480 RGBA before H.264 encoding, with no audio. The saved
-URI is restored, but streaming always starts disabled. The URI query can
+In Cemu, set the SRT URI and encoder under **Options > SRT stream settings...**,
+then select **Options > Stream GamePad to SRT**. Enter an SRT caller destination
+such as `srt://127.0.0.1:9700?mode=caller`. Start the
+receiver before enabling the stream. Video is 854×480 RGBA before H.264
+encoding. GamePad audio is AAC-LC, 48 kHz stereo at about 128 kbps, framed as
+ADTS in the same MPEG-TS stream. Cemu mutes local GamePad audio while SRT sends
+data and restores the current local volume when streaming stops. The saved URI
+and encoder choice are restored, but streaming always starts disabled. The URI query can
 contain a passphrase, so it is intentionally excluded from Cemu logs.
-For a manual local receiver check, start
-`ffplay "srt://127.0.0.1:9000?mode=listener"` before enabling the stream.
+The Cemu log reports capture, GPU readback, encoding, SRT input, transport
+throughput, and dropped frames every five seconds while streaming.
 
 When packaging a dynamic vcpkg triplet, include GStreamer's plugin-dependent
 libraries from `vcpkg_installed/<triplet>/bin` or `lib` (or the corresponding

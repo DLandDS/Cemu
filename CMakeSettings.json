@@ -1,4 +1,10 @@
 ﻿{
+  "environments": [
+    {
+      "environment": "vcpkg_parallel",
+      "VCPKG_MAX_CONCURRENCY": "16"
+    }
+  ],
   "configurations": [
     {
       "name": "RelWithDebInfo",

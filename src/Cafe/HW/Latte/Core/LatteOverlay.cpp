@@ -13,6 +13,7 @@
 #include "input/InputManager.h"
 #include "util/SystemInfo/SystemInfo.h"
 
+#include <algorithm>
 #include <cinttypes>
 
 struct OverlayStats
@@ -46,12 +47,34 @@ extern std::mutex g_friend_notification_mutex;
 extern std::vector< std::pair<std::string, int> > g_friend_notifications;
 
 std::mutex g_notification_mutex;
-std::vector< std::pair<std::string, int> > g_notifications;
+struct PendingNotification
+{
+	std::string text;
+	sint32 duration;
+	bool tvOnly;
+};
+
+struct ActiveNotification
+{
+	std::string text;
+	std::chrono::steady_clock::time_point expires;
+	bool tvOnly;
+};
+
+std::vector<PendingNotification> g_notifications;
 
 void LatteOverlay_pushNotification(const std::string& text, sint32 duration)
 {
 	std::unique_lock lock(g_notification_mutex);
-	g_notifications.emplace_back(text, duration);
+	g_notifications.push_back({text, duration, false});
+}
+
+void LatteOverlay_pushTVNotification(const std::string& text, sint32 duration)
+{
+	if (GetConfig().notification.position == ScreenPosition::kDisabled)
+		return;
+	std::unique_lock lock(g_notification_mutex);
+	g_notifications.push_back({text, duration, true});
 }
 
 struct OverlayList
@@ -435,23 +458,29 @@ void LatteOverlay_RenderNotifications(ImVec2& position, ImVec2& pivot, sint32 di
 	}
 
 	// misc notifications
-	static std::vector< std::pair<std::string, std::chrono::steady_clock::time_point> > s_misc_notifications;
+	static std::vector<ActiveNotification> s_misc_notifications;
 
 	std::unique_lock misc_lock(g_notification_mutex);
 	if (!g_notifications.empty())
 	{
 		const auto tick = tick_cached();
 
-		for (const auto& entry : g_notifications)
+		for (auto it = g_notifications.begin(); it != g_notifications.end();)
 		{
-			s_misc_notifications.emplace_back(entry.first, tick + std::chrono::milliseconds(entry.second));
+			if (pad && it->tvOnly)
+			{
+				++it;
+				continue;
+			}
+			s_misc_notifications.push_back({std::move(it->text), tick + std::chrono::milliseconds(it->duration), it->tvOnly});
+			it = g_notifications.erase(it);
 		}
-
-		g_notifications.clear();
 	}
 	misc_lock.unlock();
 
-	if (!s_misc_notifications.empty())
+	const bool hasVisibleNotification = std::any_of(s_misc_notifications.begin(), s_misc_notifications.end(),
+		[pad](const ActiveNotification& entry) { return !pad || !entry.tvOnly; });
+	if (hasVisibleNotification)
 	{
 		ImGui::SetNextWindowPos(position, ImGuiCond_Always, pivot);
 		ImGui::SetNextWindowBgAlpha(kBackgroundAlpha);
@@ -460,8 +489,13 @@ void LatteOverlay_RenderNotifications(ImVec2& position, ImVec2& pivot, sint32 di
 			const auto tick = tick_cached();
 			for (auto it = s_misc_notifications.cbegin(); it != s_misc_notifications.cend();)
 			{
-				ImGui::TextUnformatted(it->first.c_str(), it->first.c_str() + it->first.size());
-				if (tick >= it->second)
+				if (pad && it->tvOnly)
+				{
+					++it;
+					continue;
+				}
+				ImGui::TextUnformatted(it->text.c_str(), it->text.c_str() + it->text.size());
+				if (tick >= it->expires)
 					it = s_misc_notifications.erase(it);
 				else
 					++it;

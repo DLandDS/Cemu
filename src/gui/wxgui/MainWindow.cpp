@@ -21,6 +21,7 @@
 #include "wxHelper.h"
 #include "helpers/wxHelpers.h"
 #include "PadViewFrame.h"
+#include "Cafe/HW/Latte/Core/LatteOverlay.h"
 #include "Cafe/HW/Latte/Renderer/GamePadSrtStreamer.h"
 #include <wx/choice.h>
 #include <wx/dialog.h>
@@ -2010,14 +2011,14 @@ void MainWindow::OnTimer(wxTimerEvent& event)
 		m_nextVideoRetry = std::chrono::steady_clock::now() + std::chrono::seconds(2);
 		if (GetWxGUIConfig().remote_gamepad_enabled && !m_videoErrorReported)
 		{
-			ShowRemoteGamePadError("Video", error);
+			LatteOverlay_pushTVNotification(fmt::format("Remote GamePad Video: {}", error), 2500);
 			m_videoErrorReported = true;
 		}
 	}
 	if (GetWxGUIConfig().remote_gamepad_enabled)
 	{
 		if (auto error = InputManager::instance().get_remote_gamepad_provider()->TakeError(); !error.empty())
-			ShowRemoteGamePadError("Input", error);
+			LatteOverlay_pushTVNotification(fmt::format("Remote GamePad Input: {}", error), 2500);
 		if (GamePadSrtStreamer::Instance().IsConnected())
 			m_videoErrorReported = false;
 		if (!CafeSystem::IsTitleRunning())
